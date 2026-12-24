@@ -1,107 +1,41 @@
-import { Document, Packer, Paragraph, TextRun, AlignmentType, PageOrientation } from "docx";
-import { saveAs } from "file-saver";
+import { Document, Packer, Paragraph, TextRun, AlignmentType, PageOrientation } from 'docx';
+import { saveAs } from './download.js';
+import { cleanText, safeFilename } from './text.js';
 
-export const generateAtaDocx = (data) => {
-  // Margens de 3cm (1701 DXA) conforme Art. 6º §4º [cite: 75]
-  const margins = {
-    top: 1701, bottom: 1701, left: 1701, right: 1701,
-  };
+const BLANK = '__________';
+/** Texto corrido: a ata não tem parágrafos; linhas da pauta viram itens separados por ponto e vírgula. */
+export function flow(value, blank = BLANK) {
+  const lines = cleanText(value).split('\n').map(s=>s.trim()).filter(Boolean);
+  if (!lines.length) return blank;
+  return lines.map((s,i)=>i<lines.length-1 && !/[.;:,!?]$/.test(s) ? s+';' : s).join(' ');
+}
+const noStop = text => text.replace(/[\s.;,]+$/,'') || BLANK;
+export function ataText(data) {
+  const f = (key) => noStop(flow(data[key]));
+  const title = `ATA Nº ${f('numero')} - DA REUNIÃO DO ${noStop(flow(data.concilio,'Órgão responsável')).toLocaleUpperCase('pt-BR')}`;
+  const body = `, ${f('data_extenso')}, às ${f('hora_inicio')}, ${f('local')}. ` +
+    `${f('presenca')}, reúnem-se para deliberações dos assuntos que compõem a pauta: ${f('pauta')}. ` +
+    `No momento devocional, é registrada reflexão bíblica no texto base de ${f('texto_biblico')}, seguida de uma oração por ${f('oracao_inicio')}. ` +
+    `Encerrado o momento devocional, passa-se aos assuntos pautados para a reunião, como segue: ${f('deliberacoes')}. ` +
+    `Não havendo mais nada a ser tratado, encerra-se a reunião às ${f('hora_fim')}, com oração por ${f('oracao_fim')}, da qual lavro a presente Ata, que vai por mim datada e assinada.`;
+  return { title, body, place: f('cidade_data')+'.', signature: f('assinatura_secretario') };
+}
 
-  // 1. TÍTULO
-  const titleText = `ATA Nº ${data.numero} - DA REUNIÃO DO ${data.concilio.toUpperCase()}`;
-
-  // 2. MONTAGEM AUTOMÁTICA DO TEXTO (ROBÔ REDATOR)
-  // Concatena as partes fixas com as variáveis
-  const intro = `, ${data.data_extenso}, às ${data.hora_inicio}, ${data.local}. `;
-  
-  const presenca = `${data.presenca}, reúnem-se para deliberações dos assuntos que compõem a pauta: ${data.pauta}. `;
-  
-  // Texto padrão do devocional conforme [cite: 6, 235]
-  const devocional = `Seguindo com os exercícios devocionais, o Rev. Presidente conduz reflexão bíblica no texto base de ${data.texto_biblico}, seguido de uma oração pelo ${data.oracao_inicio}. Encerrado o momento devocional passa-se aos assuntos pautados para reunião como segue: `;
-  
-  const corpo = `${data.deliberacoes}. `;
-  
-  // Texto padrão de encerramento conforme [cite: 13, 256, 374]
-  const encerramento = `Não havendo mais nada a ser tratado, encerra-se a reunião às ${data.hora_fim}, com oração pelo ${data.oracao_fim}, na qual lavro a presente Ata que vai por mim datada e assinada.`;
-
-  const fullText = intro + presenca + devocional + corpo + encerramento;
-
-  // 3. RODAPÉ
-  const localDate = `${data.cidade_data}.`;
-  const signature = `${data.assinatura_secretario}`;
-
+export async function generateAtaDocx(data) {
+  const text = ataText(data);
+  const run = (value, bold=false) => new TextRun({ text: value, bold, font: 'Arial', size: 24 });
+  const right = child => new Paragraph({ alignment: AlignmentType.RIGHT, children: [child] });
   const doc = new Document({
-    sections: [
-      {
-        properties: {
-          page: {
-            margin: margins,
-            orientation: PageOrientation.PORTRAIT,
-          },
-        },
-        children: [
-          new Paragraph({
-            alignment: AlignmentType.JUSTIFIED,
-            spacing: { line: 360 }, // Espaçamento 1.5
-            children: [
-              new TextRun({
-                text: titleText,
-                bold: true,
-                font: "Arial",
-                size: 24, // Tamanho 12
-              }),
-              new TextRun({
-                text: fullText, // O texto flui direto do título, conforme modelo [cite: 1]
-                font: "Arial",
-                size: 24,
-              }),
-            ],
-          }),
-
-          // Espaço para assinatura
-          new Paragraph({ text: "", spacing: { before: 800 } }),
-
-          // Data e Local
-          new Paragraph({
-            alignment: AlignmentType.RIGHT,
-            children: [
-              new TextRun({
-                text: localDate,
-                font: "Arial",
-                size: 24,
-              }),
-            ],
-          }),
-
-          // Nome do Secretário
-          new Paragraph({
-            alignment: AlignmentType.RIGHT,
-            children: [
-              new TextRun({
-                text: signature,
-                font: "Arial",
-                size: 24,
-                bold: true,
-              }),
-            ],
-          }),
-          
-          new Paragraph({
-             alignment: AlignmentType.RIGHT,
-             children: [
-               new TextRun({
-                 text: "Secretário do Conselho",
-                 font: "Arial",
-                 size: 24,
-               }),
-             ],
-          }),
-        ],
-      },
-    ],
+    title: text.title,
+    sections: [{
+      // Margens de 3 cm
+      properties: { page: { margin: { top: 1701, bottom: 1701, left: 1701, right: 1701 }, orientation: PageOrientation.PORTRAIT } },
+      children: [
+        new Paragraph({ alignment: AlignmentType.JUSTIFIED, spacing: { line: 360 }, children: [run(text.title, true), run(text.body)] }),
+        new Paragraph({ text: '', spacing: { before: 800 } }),
+        right(run(text.place)), right(run(text.signature, true)), right(run('Responsável pela secretaria')),
+      ],
+    }],
   });
-
-  Packer.toBlob(doc).then((blob) => {
-    saveAs(blob, `Ata_${data.numero}.docx`);
-  });
-};
+  saveAs(await Packer.toBlob(doc), `Minuta_Ata_${safeFilename(data.numero, 'sem-numero')}.docx`);
+}

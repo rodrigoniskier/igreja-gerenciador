@@ -1,231 +1,116 @@
-import React, { useState, useEffect } from 'react';
+import { useMemo, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
 import DynamicForm from '../components/DynamicForm';
-import { Users, UserPlus, FileText, Search, ArrowLeft, Download, CheckSquare, Square } from 'lucide-react';
-import * as XLSX from 'xlsx';
+import Paged from '../components/Paged';
+import { UserPlus, FileText, Search, ArrowLeft, Download } from 'lucide-react';
+import { byName, normalizedName } from '../utils/text';
+import { confirmLeave } from '../utils/unsaved';
+import { recordRows, saveSheets } from '../utils/sheet';
 
 export default function MembersModule({ fields }) {
   const [view, setView] = useState('menu');
-  const [members, setMembers] = useState([]);
-  const [editingMember, setEditingMember] = useState(null);
+  const [editing, setEditing] = useState(null);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [message, setMessage] = useState('');
+  const loaded = useLiveQuery(() => db.membros.toArray(), []);
+  const members = useMemo(() => (loaded ? [...loaded].sort(byName) : []), [loaded]);
+  const show = next => { if (confirmLeave()) { setMessage(''); setView(next); } };
+  const open = member => { setEditing(member); setMessage(''); setView('form'); };
 
-  useEffect(() => { loadMembers(); }, []);
+  async function save(data) {
+    if (editing) {
+      if (!await db.membros.get(editing.id)) throw new Error('esta ficha foi excluída em outra aba.');
+      await db.membros.update(editing.id, data);
+    } else {
+      if (members.some(m=>normalizedName(m.nome)===normalizedName(data.nome)) &&
+        !confirm(`Já existe um cadastro com o nome "${data.nome}". Cadastrar mesmo assim?`)) return;
+      await db.membros.add(data);
+    }
+    setMessage(editing ? 'Ficha atualizada.' : 'Membro cadastrado.');
+    setView('list');
+  }
+  async function remove() {
+    if (!confirm(`Excluir a ficha de "${editing.nome}"? Esta ação não pode ser desfeita.`)) return;
+    try { await db.membros.delete(editing.id); setMessage('Ficha excluída.'); setView('list'); }
+    catch (error) { setMessage('Não foi possível excluir: ' + error.message); }
+  }
 
-  const loadMembers = async () => {
-    const data = await db.membros.toArray();
-    setMembers(data);
-  };
+  return <div className="page-container">
+    {message && <p role="status" className="notice">{message}</p>}
+    {view === 'menu' && <Menu onList={()=>show('list')} onNew={()=>open(null)} onReports={()=>show('reports')} />}
+    {view === 'list' && <MemberList members={members} loading={!loaded} fields={fields} searchTerm={searchTerm} setSearchTerm={setSearchTerm} onOpen={open} onBack={()=>show('menu')} />}
+    {view === 'form' && <div className="module-container">
+      <div className="header-action">
+        <button type="button" onClick={()=>show(editing?'list':'menu')} className="btn-back"><ArrowLeft size={16}/> Voltar</button>
+        <h2>{editing ? `Editando: ${editing.nome||'(sem nome)'}` : 'Novo Cadastro'}</h2>
+      </div>
+      <DynamicForm fields={fields} initialData={editing} onSubmit={save} onCancel={()=>show('list')} saveLabel="Salvar Novo Membro" />
+      {editing && <div style={{marginTop: 20, textAlign: 'right'}}><button type="button" onClick={remove} className="btn-delete" style={{padding:'10px 15px'}}>Excluir Membro</button></div>}
+    </div>}
+    {view === 'reports' && <Reports members={members} fields={fields} onBack={()=>show('menu')} />}
+  </div>;
+}
 
-  const Menu = () => (
-    <div className="dashboard-menu">
-      <h2 style={{width: '100%', textAlign: 'center', marginBottom: 30}}>Gestão de Secretaria</h2>
-      <div className="menu-grid">
-        <button className="menu-card" onClick={() => setView('list')}>
-          <Search size={40} />
-          <h3>Pesquisar Membros</h3>
-          <p>Lista completa e busca</p>
-        </button>
-        <button className="menu-card" onClick={() => { setEditingMember(null); setView('form'); }}>
-          <UserPlus size={40} />
-          <h3>Adicionar Membro</h3>
-          <p>Cadastrar nova ficha</p>
-        </button>
-        <button className="menu-card" onClick={() => setView('reports')}>
-          <FileText size={40} />
-          <h3>Gerar Relatórios</h3>
-          <p>Relatórios Personalizados</p>
-        </button>
+function Menu({ onList, onNew, onReports }) {
+  const cards = [[Search,'Pesquisar Membros','Lista completa e busca',onList],[UserPlus,'Adicionar Membro','Cadastrar nova ficha',onNew],[FileText,'Gerar Relatórios','Relatórios Personalizados',onReports]];
+  return <div className="dashboard-menu">
+    <h2 style={{width: '100%', textAlign: 'center', marginBottom: 30}}>Gestão de Secretaria</h2>
+    <div className="menu-grid">{cards.map(([Icon,title,text,action])=><button type="button" key={title} className="menu-card" onClick={action}><Icon size={40}/><h3>{title}</h3><p>{text}</p></button>)}</div>
+  </div>;
+}
+
+function MemberList({ members, loading, fields, searchTerm, setSearchTerm, onOpen, onBack }) {
+  const indexed = useMemo(() => members.map(m => [normalizedName(m.nome), m]), [members]);
+  const term = normalizedName(searchTerm);
+  const filtered = useMemo(() => indexed.filter(([name]) => name.includes(term)).map(([,m]) => m), [indexed, term]);
+  return <div className="module-container">
+    <div className="header-action">
+      <button type="button" onClick={onBack} className="btn-back"><ArrowLeft size={16}/> Voltar</button>
+      <h2>Pesquisar Membros</h2>
+    </div>
+    <div style={{display:'flex', gap: 10, marginBottom: 20, flexWrap:'wrap'}}>
+      <div className="search-box" style={{flex: '1 1 220px', marginBottom: 0}}>
+        <Search size={18} color="#64748b"/>
+        <input type="search" aria-label="Buscar membro pelo nome" placeholder="Busque por nome..." value={searchTerm} onChange={e => setSearchTerm(e.target.value)} autoFocus />
+      </div>
+      <button type="button" disabled={!members.length} onClick={()=>saveSheets('Lista_Completa_Membros',[['Membros',recordRows(members,fields)]])} className="btn-excel"><Download size={16}/> Baixar Tudo</button>
+    </div>
+    <p className="muted">{loading ? 'Carregando…' : term ? `${filtered.length} de ${members.length} membros` : `${members.length} membros`}</p>
+    <Paged key={term} rows={filtered} label="membros">{rows=><div className="table-responsive">
+      <table>
+        <thead><tr><th>Nome</th><th>Cargo</th><th>Telefone</th><th>Ação</th></tr></thead>
+        <tbody>
+          {rows.map(m => <tr key={m.id} onClick={() => onOpen(m)} style={{cursor: 'pointer'}}>
+            <td>{m.nome || <span style={{color:'#ad2634'}}>(Sem Nome)</span>}</td><td>{m.cargo}</td><td>{m.telefone}</td>
+            <td><button type="button" className="btn-small" aria-label={'Abrir ficha de '+(m.nome||'membro '+m.id)}>Abrir Ficha</button></td>
+          </tr>)}
+          {!loading && !filtered.length && <tr><td colSpan="4" style={{textAlign: 'center', padding: 20}}>Nenhum membro encontrado.</td></tr>}
+        </tbody>
+      </table>
+    </div>}</Paged>
+  </div>;
+}
+
+function Reports({ members, fields, onBack }) {
+  const [selected, setSelected] = useState(()=>fields.map(f=>f.name));
+  const columns = fields.filter(f=>selected.includes(f.name));
+  return <div className="module-container">
+    <div className="header-action">
+      <button type="button" onClick={onBack} className="btn-back"><ArrowLeft size={16}/> Voltar</button>
+      <h2>Gerador de Relatórios Personalizados</h2>
+    </div>
+    <div className="filter-card" style={{maxWidth: '100%'}}>
+      <h3>Selecione as informações para o relatório:</h3>
+      <div className="check-grid">
+        {fields.map(f => <label key={f.name} className="check-card">
+          <input type="checkbox" checked={selected.includes(f.name)} onChange={e=>setSelected(s=>e.target.checked?[...s,f.name]:s.filter(k=>k!==f.name))}/><span>{f.label}</span>
+        </label>)}
+      </div>
+      <div style={{borderTop: '1px solid #eee', paddingTop: 20}}>
+        <button type="button" disabled={!columns.length||!members.length} onClick={()=>saveSheets('Relatorio_Personalizado',[['Relatório',recordRows(members,columns,{withId:false,extras:false})]])} className="btn-save" style={{width: '100%', padding: 15, fontSize: '1.1rem'}}><Download size={20}/> Baixar Planilha Personalizada</button>
+        {!members.length && <p className="muted">Ainda não há membros cadastrados.</p>}
       </div>
     </div>
-  );
-
-  const MemberList = () => {
-    const [searchTerm, setSearchTerm] = useState('');
-
-    const filtered = members.filter(m => {
-      // Busca segura: verifica se nome existe, senão string vazia
-      const name = m.nome ? m.nome.toLowerCase() : '';
-      return name.includes(searchTerm.toLowerCase());
-    });
-
-    const downloadFullList = () => {
-        const ws = XLSX.utils.json_to_sheet(members);
-        const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, "Membros_Completo");
-        XLSX.writeFile(wb, "Lista_Completa_Membros.xlsx");
-    };
-
-    return (
-      <div className="module-container">
-        <div className="header-action">
-            <button onClick={() => setView('menu')} className="btn-back"><ArrowLeft size={16}/> Voltar</button>
-            <h2>Pesquisar Membros</h2>
-        </div>
-
-        <div style={{display:'flex', gap: 10, marginBottom: 20}}>
-            <div className="search-box" style={{flex: 1, marginBottom: 0}}>
-                <Search size={18} color="#64748b"/>
-                <input 
-                    placeholder="Busque por nome..." 
-                    value={searchTerm}
-                    onChange={e => setSearchTerm(e.target.value)}
-                    autoFocus
-                />
-            </div>
-            <button onClick={downloadFullList} className="btn-save" style={{background: '#10b981'}}>
-                <Download size={16}/> Baixar Tudo
-            </button>
-        </div>
-
-        <div className="table-responsive">
-            <table>
-                <thead><tr><th>Nome</th><th>Cargo</th><th>Telefone</th><th>Ação</th></tr></thead>
-                <tbody>
-                    {filtered.map(m => (
-                        <tr key={m.id} onClick={() => { setEditingMember(m); setView('form'); }} style={{cursor: 'pointer'}}>
-                            <td>{m.nome || <span style={{color:'red'}}>(Sem Nome)</span>}</td>
-                            <td>{m.cargo}</td>
-                            <td>{m.telefone}</td>
-                            <td><button className="btn-small">Abrir Ficha</button></td>
-                        </tr>
-                    ))}
-                    {filtered.length === 0 && <tr><td colSpan="4" style={{textAlign: 'center', padding: 20}}>Nenhum membro encontrado.</td></tr>}
-                </tbody>
-            </table>
-        </div>
-      </div>
-    );
-  };
-
-  const MemberFormWrapper = () => {
-    const handleSubmit = async (formData) => {
-        if (editingMember) {
-            await db.membros.update(editingMember.id, formData);
-            alert('Atualizado com sucesso!');
-        } else {
-            await db.membros.add(formData);
-            alert('Cadastrado com sucesso!');
-        }
-        await loadMembers();
-        setView('list');
-    };
-
-    const handleDelete = async () => {
-        if (confirm('Excluir este membro?')) {
-            await db.membros.delete(editingMember.id);
-            await loadMembers();
-            setView('list');
-        }
-    };
-
-    return (
-        <div className="module-container">
-            <div className="header-action">
-                <button onClick={() => setView('list')} className="btn-back"><ArrowLeft size={16}/> Voltar</button>
-                <h2>{editingMember ? `Editando: ${editingMember.nome}` : 'Novo Cadastro'}</h2>
-            </div>
-            
-            <DynamicForm 
-                fields={fields} 
-                initialData={editingMember} 
-                onSubmit={handleSubmit}
-                onCancel={() => setView('list')}
-                saveLabel="Salvar Novo Membro" 
-            />
-            
-            {editingMember && (
-                <div style={{marginTop: 20, textAlign: 'right'}}>
-                    <button onClick={handleDelete} className="btn-delete">Excluir Membro</button>
-                </div>
-            )}
-        </div>
-    );
-  };
-
-  // --- NOVO GERADOR DE RELATÓRIOS COM SELEÇÃO DE COLUNAS ---
-  const Reports = () => {
-      // Cria lista de colunas baseada na configuração + campos extras que possam existir nos dados
-      const getAllKeys = () => {
-          const configKeys = fields.map(f => ({ key: f.name, label: f.label }));
-          return configKeys;
-      };
-
-      const availableColumns = getAllKeys();
-      // Inicialmente seleciona todas as colunas
-      const [selectedCols, setSelectedCols] = useState(availableColumns.map(c => c.key));
-
-      const toggleColumn = (key) => {
-          if (selectedCols.includes(key)) {
-              setSelectedCols(selectedCols.filter(k => k !== key));
-          } else {
-              setSelectedCols([...selectedCols, key]);
-          }
-      };
-
-      const generateCustomReport = () => {
-          if (selectedCols.length === 0) return alert("Selecione pelo menos uma coluna.");
-
-          // Mapeia os dados para ter apenas as colunas escolhidas
-          const dataToExport = members.map(member => {
-              const row = {};
-              selectedCols.forEach(colKey => {
-                  // Tenta achar o label bonito para o cabeçalho do Excel
-                  const fieldConfig = availableColumns.find(c => c.key === colKey);
-                  const headerName = fieldConfig ? fieldConfig.label : colKey;
-                  
-                  row[headerName] = member[colKey] || ''; 
-              });
-              return row;
-          });
-
-          const ws = XLSX.utils.json_to_sheet(dataToExport);
-          const wb = XLSX.utils.book_new();
-          XLSX.utils.book_append_sheet(wb, ws, "Relatorio_Personalizado");
-          XLSX.writeFile(wb, "Relatorio_Personalizado.xlsx");
-      };
-
-      return (
-        <div className="module-container">
-            <div className="header-action">
-                <button onClick={() => setView('menu')} className="btn-back"><ArrowLeft size={16}/> Voltar</button>
-                <h2>Gerador de Relatórios Personalizados</h2>
-            </div>
-
-            <div className="filter-card" style={{maxWidth: '100%'}}>
-                <h3>Selecione as informações para o relatório:</h3>
-                
-                <div style={{display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 15, margin: '20px 0'}}>
-                    {availableColumns.map(col => (
-                        <div key={col.key} 
-                             onClick={() => toggleColumn(col.key)}
-                             style={{
-                                 display: 'flex', alignItems: 'center', gap: 10, 
-                                 cursor: 'pointer', padding: 10, borderRadius: 8,
-                                 border: selectedCols.includes(col.key) ? '1px solid #3b82f6' : '1px solid #e2e8f0',
-                                 background: selectedCols.includes(col.key) ? '#eff6ff' : 'white'
-                             }}>
-                            {selectedCols.includes(col.key) ? <CheckSquare size={20} color="#3b82f6"/> : <Square size={20} color="#94a3b8"/>}
-                            <span>{col.label}</span>
-                        </div>
-                    ))}
-                </div>
-
-                <div style={{borderTop: '1px solid #eee', paddingTop: 20}}>
-                    <button onClick={generateCustomReport} className="btn-save" style={{width: '100%', padding: 15, fontSize: '1.1rem'}}>
-                        <Download size={20}/> Baixar Planilha Personalizada
-                    </button>
-                </div>
-            </div>
-        </div>
-      );
-  };
-
-  return (
-    <div className="page-container">
-        {view === 'menu' && <Menu />}
-        {view === 'list' && <MemberList />}
-        {view === 'form' && <MemberFormWrapper />}
-        {view === 'reports' && <Reports />}
-    </div>
-  );
+  </div>;
 }
