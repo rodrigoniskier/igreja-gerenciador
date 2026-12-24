@@ -1,210 +1,154 @@
-import React, { useState } from 'react';
-import { db } from '../db';
-import { PlusCircle, Trash2, Upload, FileSpreadsheet, AlertTriangle, RefreshCcw } from 'lucide-react';
-import * as XLSX from 'xlsx';
+import { useId, useState } from 'react';
+import { db, defaultConfigs } from '../db';
+import { PlusCircle, Trash2, Upload, FileSpreadsheet, AlertTriangle, RefreshCcw, KeyRound } from 'lucide-react';
+import { fieldName } from '../utils/fields';
+import { normalizedName } from '../utils/text';
+import { importSummary, parseMembers } from '../utils/memberImport';
+import { changePassword, MIN_LOCAL_PASSWORD } from '../utils/localAuth';
+
+const MODULES = { membros:'Secretaria / Membros', tesouraria:'Tesouraria', atividades:'Atividades', atas:'Atas' };
+const TYPES = { text:'Texto', date:'Data', number:'Número', tel:'Telefone', textarea:'Texto longo', select:'Lista de opções' };
+// Campos que os módulos precisam para funcionar
+const protectedFields = ['nome', 'cargo', 'telefone', 'nascimento', 'endereco', 'tipo', 'valor', 'data', 'numero', 'concilio'];
 
 export default function SettingsPage({ currentConfigs, onUpdate }) {
-  const [selectedModule, setSelectedModule] = useState('membros');
-  const [newField, setNewField] = useState({ label: '', type: 'text' });
-  const [importStatus, setImportStatus] = useState('');
+  return <div className="page-container">
+    <h2>Configurações do Sistema</h2>
+    <p>Gerencie campos, importação e senha de acesso.</p>
+    <DataSection fields={currentConfigs.membros}/>
+    <FieldsSection currentConfigs={currentConfigs} onUpdate={onUpdate}/>
+    <PasswordSection/>
+  </div>;
+}
+function Status({ value }) {
+  return value ? <p role={value.error?'alert':'status'} className={value.error?'error':'status'}>{value.text}</p> : null;
+}
 
-  // Pega os campos do módulo selecionado
-  const currentFields = currentConfigs[selectedModule] || [];
-
-  const handleAddField = async () => {
-    if (!newField.label) return alert('Dê um nome ao campo');
-    
-    const technicalName = newField.label.toLowerCase().replace(/ /g, '_').normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-    
-    const fieldToAdd = {
-      name: technicalName,
-      label: newField.label,
-      type: newField.type,
-      required: false,
-      options: []
-    };
-
-    const updatedFields = [...currentFields, fieldToAdd];
-    await db.configuracoes.put({ id: selectedModule, fields: updatedFields });
-    onUpdate();
-    setNewField({ label: '', type: 'text' });
-    alert('Campo adicionado!');
-  };
-
-  const removeField = async (idx) => {
-    if(!confirm("Tem certeza? Dados antigos nesse campo deixarão de aparecer no formulário.")) return;
-    const updatedFields = currentFields.filter((_, i) => i !== idx);
-    await db.configuracoes.put({ id: selectedModule, fields: updatedFields });
-    onUpdate();
-  };
-
-  // --- NOVA FUNÇÃO: RESTAURAR PADRÕES ---
-  // Isso resolve o problema de campos que sumiram do formulário
-  const handleResetModule = async () => {
-    if (confirm(`Deseja restaurar os campos originais de "${selectedModule.toUpperCase()}"? \nIsso trará de volta campos como Cargo, Telefone, etc, caso tenham sumido.`)) {
-      // Deletar a configuração personalizada faz o App.jsx carregar o padrão do código (db.js)
-      await db.configuracoes.delete(selectedModule);
-      await onUpdate();
-      alert('Campos restaurados com sucesso!');
-    }
-  };
-
-  const handleClearMembros = async () => {
-    if(confirm("ATENÇÃO: Isso apagará TODOS os registros de membros cadastrados. Deseja continuar?")) {
+function DataSection({ fields }) {
+  const [status, setStatus] = useState(null);
+  const [busy, setBusy] = useState(false);
+  async function upload(e) {
+    const file = e.target.files?.[0];
+    e.target.value='';
+    if (!file || busy) return;
+    setBusy(true); setStatus({text:'Lendo a planilha…'});
+    try {
+      if (file.size>10*1024*1024) throw new Error('Arquivo acima de 10 MB.');
+      const result = parseMembers(await file.arrayBuffer(), fields, await db.membros.toArray());
+      if (!result.members.length) throw new Error(result.duplicates ? 'todas as pessoas do arquivo já estão no cadastro.' : 'nenhuma linha com nome foi encontrada.');
+      if (!confirm(importSummary(result))) { setStatus({text:'Importação cancelada. Nada foi alterado.'}); return; }
+      await db.transaction('rw',db.membros,()=>db.membros.bulkAdd(result.members));
+      setStatus({text:`${result.members.length} ${result.members.length===1?'membro importado':'membros importados'}.`});
+    } catch(error) { setStatus({text:'Importação não concluída: '+error.message, error:true}); }
+    finally { setBusy(false); }
+  }
+  async function clearMembers() {
+    if (prompt('Ação irreversível: faça backup antes. Digite APAGAR MEMBROS para confirmar a exclusão de todos os membros.') !== 'APAGAR MEMBROS') return;
+    try {
+      await db.transaction('rw', db.membros, db.ebdAlunos, async () => {
         await db.membros.clear();
-        alert("Banco de dados de membros foi limpo com sucesso.");
-        setImportStatus("");
-    }
-  };
-
-  const handleFileUpload = (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-
-    reader.onload = async (evt) => {
-      try {
-        const bstr = evt.target.result;
-        const wb = XLSX.read(bstr, { type: 'binary' });
-        const ws = wb.Sheets[wb.SheetNames[0]];
-        const data = XLSX.utils.sheet_to_json(ws);
-
-        if (data.length === 0) {
-          alert("A planilha parece estar vazia.");
-          return;
-        }
-
-        const formattedData = data.map(row => {
-          const newRow = {};
-          
-          Object.keys(row).forEach(excelKey => {
-            const cleanKey = excelKey.toLowerCase().trim();
-            
-            let systemField = currentConfigs.membros.find(f => f.label.toLowerCase() === cleanKey || f.name === cleanKey);
-            
-            if (cleanKey.includes('nome')) newRow['nome'] = row[excelKey];
-            else if (cleanKey.includes('cargo')) newRow['cargo'] = row[excelKey];
-            else if (cleanKey.includes('nascimento')) newRow['nascimento'] = row[excelKey];
-            else if (cleanKey.includes('telefone') || cleanKey.includes('celular') || cleanKey.includes('whatsapp')) newRow['telefone'] = row[excelKey];
-            else if (cleanKey.includes('endereço') || cleanKey.includes('endereco')) newRow['endereco'] = row[excelKey];
-            else if (systemField) {
-                 newRow[systemField.name] = row[excelKey];
-            } else {
-                 newRow[cleanKey.replace(/ /g, '_')] = row[excelKey];
-            }
-          });
-
-          if (!newRow.cargo) newRow.cargo = 'Membro';
-          return newRow;
-        });
-
-        await db.membros.bulkAdd(formattedData);
-        setImportStatus(`Sucesso! ${formattedData.length} membros importados.`);
-        alert(`${formattedData.length} registros importados!`);
-        e.target.value = null; 
-
-      } catch (error) {
-        console.error("Erro na importação:", error);
-        alert("Erro ao ler o arquivo.");
-      }
-    };
-
-    reader.readAsBinaryString(file);
-  };
-
-  // Lista de campos que não devem ser apagados para evitar bugs
-  const protectedFields = ['nome', 'cargo', 'telefone', 'nascimento', 'endereco', 'tipo', 'valor', 'data', 'numero', 'concilio'];
-
-  return (
-    <div className="page-container">
-      <h2>Configurações do Sistema</h2>
-      <p>Gerencie campos e dados do sistema.</p>
-
-      {/* --- ÁREA DE GESTÃO DE DADOS --- */}
-      <div className="section-box" style={{borderLeft: '4px solid #10b981', backgroundColor: '#f0fdf4'}}>
-        <h3><FileSpreadsheet size={20} style={{marginBottom: -4}}/> Gestão de Dados</h3>
-        <p style={{fontSize: '0.9rem', color: '#666'}}>
-          Importe dados via Excel ou limpe a base de dados.
-        </p>
-        
-        <div style={{marginTop: 15, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap'}}>
-          <label className="btn-save" style={{cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5}}>
-            <Upload size={16}/> Carregar Excel
-            <input type="file" accept=".xlsx, .xls, .csv" onChange={handleFileUpload} style={{display: 'none'}} />
-          </label>
-
-          <button onClick={handleClearMembros} className="btn-delete" style={{background: '#ef4444', border: 'none'}}>
-            <AlertTriangle size={16}/> Limpar Base Membros
-          </button>
-        </div>
-        
-        {importStatus && <p style={{color: '#059669', fontWeight: 'bold', marginTop: 10}}>{importStatus}</p>}
-      </div>
-
-      <hr style={{margin: '30px 0', borderColor: '#eee'}}/>
-
-      {/* SELEÇÃO DE MÓDULO */}
-      <div className="section-box">
-        <label>Módulo para editar campos:</label>
-        <div style={{display: 'flex', gap: 10}}>
-            <select value={selectedModule} onChange={(e) => setSelectedModule(e.target.value)} style={{flex: 1}}>
-            <option value="membros">Secretaria / Membros</option>
-            <option value="tesouraria">Tesouraria</option>
-            <option value="atividades">Atividades</option>
-            <option value="atas">Atas</option>
-            <option value="ebd">EBD</option>
-            </select>
-            
-            {/* BOTÃO DE RESTAURAR PADRÕES */}
-            <button onClick={handleResetModule} className="btn-save" style={{background: '#64748b', width: 'auto'}} title="Reverter para campos originais">
-                <RefreshCcw size={16}/> Restaurar Padrão
-            </button>
-        </div>
-      </div>
-
-      <div className="section-box" style={{borderLeft: '4px solid #3b82f6'}}>
-        <h3>Adicionar Novo Campo</h3>
-        <div style={{display: 'flex', gap: '10px', alignItems: 'flex-end'}}>
-          <div style={{flex: 1}}>
-            <label>Nome (Ex: Data Batismo)</label>
-            <input value={newField.label} onChange={e => setNewField({...newField, label: e.target.value})} />
-          </div>
-          <div style={{width: '150px'}}>
-            <label>Tipo</label>
-            <select value={newField.type} onChange={e => setNewField({...newField, type: e.target.value})}>
-              <option value="text">Texto</option>
-              <option value="date">Data</option>
-              <option value="number">Número</option>
-              <option value="tel">Telefone</option>
-            </select>
-          </div>
-          <button onClick={handleAddField} className="btn-save"><PlusCircle size={16}/> Adicionar</button>
-        </div>
-      </div>
-
-      <div className="section-box">
-        <h3>Campos Atuais em "{selectedModule.toUpperCase()}"</h3>
-        <table className="table-responsive">
-          <thead><tr><th>Nome</th><th>Tipo</th><th>Ação</th></tr></thead>
-          <tbody>
-            {currentFields.map((f, idx) => (
-              <tr key={idx}>
-                <td>{f.label}</td>
-                <td>{f.type}</td>
-                <td>
-                   {/* Proteção para não apagar campos essenciais */}
-                   {protectedFields.includes(f.name) ? 
-                    <small style={{color: '#94a3b8'}}>Padrão (Fixo)</small> : 
-                    <button onClick={() => removeField(idx)} className="btn-delete"><Trash2 size={14}/></button>
-                   }
-                </td>
-              </tr>
-            ))}
-            {currentFields.length === 0 && <tr><td colSpan="3" style={{textAlign:'center', color:'red'}}>Nenhum campo configurado! Clique em "Restaurar Padrão" acima.</td></tr>}
-          </tbody>
-        </table>
-      </div>
+        await db.ebdAlunos.filter(r=>r.membroId!==undefined).modify(r=>{ delete r.membroId; });
+      });
+      setStatus({text:'Cadastro de membros limpo. Matrículas EBD foram preservadas.'});
+    } catch(error) { setStatus({text:'Não foi possível limpar: '+error.message, error:true}); }
+  }
+  return <div className="section-box" style={{borderLeft: '4px solid #28664e'}}>
+    <h3><FileSpreadsheet size={20}/> Gestão de Dados</h3>
+    <p className="muted">Importe membros de uma planilha (XLSX, XLS ou CSV). A primeira aba precisa ter uma coluna de nome. Datas podem vir como 10/05/1980.</p>
+    <div style={{marginTop: 15, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap'}}>
+      <label className="btn-save file-button"><Upload size={16}/> Carregar Excel
+        <input type="file" className="visually-hidden" accept=".xlsx,.xls,.csv" onChange={upload} disabled={busy} />
+      </label>
+      <button type="button" onClick={clearMembers} className="btn-delete" style={{padding:'10px 15px'}}><AlertTriangle size={16}/> Limpar Base Membros</button>
     </div>
-  );
+    <Status value={status}/>
+  </div>;
+}
+
+function FieldsSection({ currentConfigs, onUpdate }) {
+  const id = useId();
+  const [module, setModule] = useState('membros');
+  const [draft, setDraft] = useState({ label: '', type: 'text', options: '' });
+  const [status, setStatus] = useState(null);
+  const fields = currentConfigs[module] || [];
+  const isFixed = f => protectedFields.includes(f.name) || defaultConfigs[module]?.some(d=>d.name===f.name&&d.required);
+  const run = async (action, text) => {
+    try { await action(); await onUpdate(); setStatus({text}); return true; }
+    catch (error) { setStatus({text:'Não foi possível salvar: '+error.message, error:true}); return false; }
+  };
+  async function add(e) {
+    e.preventDefault();
+    const label = draft.label.trim();
+    const name = fieldName(label, fields.map(f=>f.name));
+    if (!name) return setStatus({text:'Dê um nome ao campo.', error:true});
+    if (fields.some(f=>normalizedName(f.label)===normalizedName(label))) return setStatus({text:`Já existe um campo "${label}" neste módulo.`, error:true});
+    const options = draft.type==='select' ? [...new Set(draft.options.split(/[,;\n]/).map(s=>s.trim()).filter(Boolean))] : [];
+    if (draft.type==='select' && !options.length) return setStatus({text:'Escreva as opções da lista, separadas por vírgula.', error:true});
+    if (await run(()=>db.configuracoes.put({ id: module, fields: [...fields, {name, label, type:draft.type, required:false, options}] }), `Campo "${label}" adicionado.`)) setDraft({ label: '', type: 'text', options:'' });
+  }
+  function remove(field) {
+    if (!confirm(`Remover o campo "${field.label}"? O que já foi preenchido continua guardado, mas deixa de aparecer no formulário.`)) return;
+    run(()=>db.configuracoes.put({ id: module, fields: fields.filter(f=>f.name!==field.name) }), `Campo "${field.label}" removido do formulário.`);
+  }
+  function reset() {
+    const custom = fields.filter(f=>!defaultConfigs[module].some(d=>d.name===f.name)).map(f=>f.label);
+    if (!confirm(`Restaurar os campos originais de "${MODULES[module]}"?${custom.length?`\n\nEstes campos criados por você sairão do formulário: ${custom.join(', ')}. O que já foi preenchido neles continua guardado.`:''}`)) return;
+    run(()=>db.configuracoes.delete(module), 'Campos originais restaurados.');
+  }
+  return <>
+    <div className="section-box">
+      <label htmlFor={id+'m'}>Módulo para editar campos:</label>
+      <div style={{display: 'flex', gap: 10, flexWrap:'wrap'}}>
+        <select id={id+'m'} value={module} onChange={e => { setModule(e.target.value); setStatus(null); }} style={{flex: '1 1 200px'}}>
+          {Object.entries(MODULES).map(([k,v])=><option key={k} value={k}>{v}</option>)}
+        </select>
+        <button type="button" onClick={reset} className="btn-neutral"><RefreshCcw size={16}/> Restaurar Padrão</button>
+      </div>
+      <Status value={status}/>
+    </div>
+    <div className="section-box" style={{borderLeft: '4px solid var(--primary)'}}>
+      <h3>Adicionar Novo Campo</h3>
+      <form onSubmit={add} style={{display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap:'wrap'}}>
+        <label style={{flex: '1 1 220px'}}>Nome (Ex: Data Batismo)<input value={draft.label} maxLength={80} onChange={e => setDraft({...draft, label: e.target.value})} /></label>
+        <label style={{flex: '0 1 170px'}}>Tipo<select value={draft.type} onChange={e => setDraft({...draft, type: e.target.value})}>{Object.entries(TYPES).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
+        {draft.type==='select' && <label style={{flex: '1 1 100%'}}>Opções, separadas por vírgula<input value={draft.options} onChange={e => setDraft({...draft, options: e.target.value})} placeholder="Ex: Batismo, Transferência, Profissão de fé" /></label>}
+        <button className="btn-save" style={{marginBottom:8}}><PlusCircle size={16}/> Adicionar</button>
+      </form>
+    </div>
+    <div className="section-box">
+      <h3>Campos Atuais em "{MODULES[module]}"</h3>
+      <div className="table-responsive"><table>
+        <thead><tr><th>Nome</th><th>Tipo</th><th>Ação</th></tr></thead>
+        <tbody>
+          {fields.map(f => <tr key={f.name}><td>{f.label}</td><td>{TYPES[f.type]||f.type}</td><td>
+            {isFixed(f) ? <small className="muted">Padrão (fixo)</small> : <button type="button" onClick={() => remove(f)} className="btn-delete icon-button" aria-label={'Remover campo '+f.label}><Trash2 size={14}/></button>}
+          </td></tr>)}
+          {!fields.length && <tr><td colSpan="3">Nenhum campo configurado. Use "Restaurar Padrão" acima.</td></tr>}
+        </tbody>
+      </table></div>
+    </div>
+  </>;
+}
+
+function PasswordSection() {
+  const [values, setValues] = useState({ current:'', next:'', again:'' });
+  const [status, setStatus] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const input = (key,label,auto) => <label key={key}>{label}<input type="password" required autoComplete={auto} value={values[key]} onChange={e=>setValues(v=>({...v,[key]:e.target.value}))}/></label>;
+  async function submit(e) {
+    e.preventDefault(); if (busy) return;
+    setBusy(true); setStatus(null);
+    try { await changePassword(values.current, values.next, values.again); setValues({ current:'', next:'', again:'' }); setStatus({text:'Senha trocada. Use a senha nova na próxima vez.'}); }
+    catch (error) { setStatus({text:error.message, error:true}); }
+    finally { setBusy(false); }
+  }
+  return <div className="section-box">
+    <h3><KeyRound size={20}/> Trocar a senha de acesso</h3>
+    <p className="muted">Pelo menos {MIN_LOCAL_PASSWORD} caracteres. Os backups já feitos continuam abrindo com a senha própria de cada um.</p>
+    <form onSubmit={submit}>
+      <div className="field-grid">{input('current','Senha atual','current-password')}{input('next','Senha nova','new-password')}{input('again','Repita a senha nova','new-password')}</div>
+      <button className="btn-save" disabled={busy}>{busy?'Aguarde…':'Trocar senha'}</button>
+    </form>
+    <Status value={status}/>
+  </div>;
 }
