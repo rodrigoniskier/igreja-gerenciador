@@ -1,7 +1,7 @@
 # Gestão Igreja 2.1 — relatório de testes
 
-24 de dezembro de 2026. Somente dados fictícios. Arquivo testado: `Gestao-Igreja-2.1.html`, 1.412.438 bytes,
-sha256 `229c429132a2694930b6eb4174394cdbd903977d21e6313786067056eabfc536`.
+24 de dezembro de 2026. Somente dados fictícios. Arquivo testado: `Gestao-Igreja-2.1.html`, 1.413.214 bytes (edição 2.1.1, com a nota de autoria),
+sha256 `88b5e7dcc902441a5647bcdf9b5ffd1c904f82fe6f464b5f35fc41e78e3da5a1`.
 
 ## Conferência da entrega 2.0
 
@@ -15,7 +15,9 @@ sha256 `229c429132a2694930b6eb4174394cdbd903977d21e6313786067056eabfc536`.
 | Verificação | Resultado |
 |---|---|
 | Testes de cálculo, datas, importação, planilha, backup e atas | 33 de 33 |
-| Cenários no HTML final | 15 de 15 |
+| Cenários no HTML final | 17 de 17 |
+| Nota de autoria nas telas de senha, configuração inicial, bloqueio, erro do banco e nos 9 módulos, com o menu ao lado e no topo | aprovado |
+| Nota de autoria ausente do Word e da planilha de Atividades | aprovado |
 | Dados criados na 2.0 abertos na 2.1, com a mesma senha | aprovado |
 | Backup criptografado da 2.0 restaurado na 2.1 | aprovado |
 | Backup sem senha e senha da versão original | aprovado |
@@ -42,7 +44,7 @@ Mesma máquina, mesmo navegador simulado, uma medição por item. Servem para co
 | Abrir a EBD com 400 alunos e 600 aulas | 141 ms | 66 ms |
 | Abrir um backup de 30 MB | 2.319 ms | 428 ms |
 
-O tamanho do arquivo ficou praticamente igual: 1.404.843 bytes antes, 1.412.438 agora.
+O tamanho do arquivo ficou praticamente igual: 1.404.843 bytes antes, 1.413.214 agora.
 
 ## O que não foi testado
 

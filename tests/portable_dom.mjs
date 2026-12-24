@@ -136,6 +136,29 @@ async 'arquivo aberto do disco C: marca a página atual no menu'(){
   const a=await start(undefined,{url:'file:///C:/Igreja/Gestao-Igreja.html'});for(const l of ['Tesouraria','Livro de atas','Visão geral']){await go(a,l);assert.deepEqual([...a.d.querySelectorAll('nav [aria-current=page]')].map(x=>x.textContent),[l]);}ok(a);},
 async 'lembrete de backup'(){
   const a=await start();assert.ok(!/Fazer backup agora/.test(a.text()));await a.put('membros',[{id:1,nome:'Ana',cargo:'Membro'}]);await go(a,'Tesouraria');await go(a,'Visão geral');await a.until(()=>/Fazer backup agora/.test(a.text()));await makeBackup(a);await go(a,'Visão geral');await sleep(100);assert.ok(!/Fazer backup agora/.test(a.text()));ok(a);},
+async 'nota de autoria em todas as telas'(){
+  const NOTE='Desenvolvido por Rodrigo Niskier | contato: niskier.rodrigo@gmail.com';const seen=[];
+  const has=(a,screen)=>{const found=[...a.d.querySelectorAll('body *')].filter(e=>!e.children.length&&!/^(SCRIPT|STYLE)$/.test(e.tagName)&&/Desenvolvido por/.test(e.textContent));assert.equal(found.length,1,screen);const e=found[0];assert.equal(e.textContent,NOTE,screen);
+    for(let x=e;x;x=x.parentElement){const c=a.w.getComputedStyle(x);assert.ok(c.display!=='none'&&c.visibility!=='hidden'&&!x.hidden,screen);}
+    const c=a.w.getComputedStyle(e);assert.ok(!['fixed','absolute','sticky'].includes(c.position),screen);assert.ok(a.d.getElementById('root').compareDocumentPosition(e)&4,screen);seen.push(screen);};
+  const store=newStore();let a=await boot(HTML,store);await a.until(()=>a.field('Confirme a senha'));has(a,'criar senha');
+  a.set(a.field('Senha local'),PASS);a.set(a.field('Confirme a senha'),PASS);await sleep(20);a.submit(a.d.querySelector('form'));await a.until(()=>a.field('Nome da igreja'),20000);has(a,'configuração inicial');
+  a.set(a.field('Nome da igreja'),'Comunidade fictícia');a.set(a.field('E-mail Google para backup'),'teste@example.org');await sleep(20);a.submit(a.d.querySelector('form'));await a.until(()=>a.link('Tesouraria'),20000);
+  const menu=[...a.d.querySelectorAll('nav[aria-label="Menu principal"] a')].map(x=>x.textContent.trim());assert.equal(menu.length,9);
+  for(const layout of ['sidebar','top']){await go(a,'Identidade visual');a.set(a.field('Posição do menu'),layout);await sleep(20);await send(a);await a.until(()=>a.d.querySelector('.layout-'+layout));for(const l of menu){await go(a,l);await sleep(60);has(a,layout+' · '+l);}}
+  for(const [l,tabs] of [['Secretaria',[/Pesquisar Membros/,/Voltar/,/Adicionar Membro/,/Voltar/,/Gerar Relatórios/]],['Escola Bíblica Dominical',[/^Classes$/,/^Matrículas$/,/^Chamada$/]],['Tesouraria',[/^Lançamentos$/,/^Orçamento$/]]]){await go(a,l);for(const t of tabs){await press(a,t);has(a,l+' '+t);}}
+  await press(a,/Bloquear/);await a.until(()=>a.field('Senha local'));has(a,'bloqueio');ok(a);a.close();
+  // Banco que não abre: a tela de erro também leva a nota.
+  a=await boot(HTML,store);const real=store.idb.open;store.idb.open=()=>{throw Error('falha simulada');};await a.until(()=>a.field('Senha local'));a.set(a.field('Senha local'),PASS);await sleep(20);a.submit(a.d.querySelector('form'));
+  await a.until(()=>/banco local não pôde ser aberto/.test(a.text()),20000);has(a,'banco indisponível');store.idb.open=real;
+  assert.ok(seen.length>=30,String(seen.length));
+  // A nota é da tela: impressão, Word e planilha são documentos da igreja.
+  const css=[...a.d.querySelectorAll('style')].map(x=>x.textContent).join('');assert.match(css,/@media print\{[^}]*footer[^}]*\{display:none ?!important\}/);
+  ok(a);},
+async 'nota de autoria fica fora do Word e das planilhas'(){
+  const a=await start();await a.put('atas',[{id:1,numero:'1',concilio:'C'}]);await a.put('atividades',[{id:1,nome:'Culto',data:'2026-05-01'}]);
+  await go(a,'Livro de atas');await press(a,/Baixar DOCX/);await a.until(()=>a.downloads.length,20000);const {default:JSZip}=await import('jszip');const zip=await JSZip.loadAsync(Buffer.from(await a.downloads[0].blob.arrayBuffer()));for(const f of Object.values(zip.files))if(!f.dir)assert.ok(!/niskier/i.test(await f.async('string')),f.name);
+  await go(a,'Atividades');await press(a,/Baixar Relatório Excel/);assert.ok(!/niskier/i.test(JSON.stringify(await sheet(a,1))));ok(a);},
 };
 
 const only=process.argv[2]&&process.argv[2]!=='todos'?process.argv[2]:null;

@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "git": {
     "deploymentEnabled": {
-      "gestao-igreja-2.1": false
+      "nota-de-autoria": false
     }
   }
 }
