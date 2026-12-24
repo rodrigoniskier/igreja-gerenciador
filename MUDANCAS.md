@@ -2,6 +2,10 @@
 
 24 de dezembro de 2026. O banco de dados tem o mesmo formato da 2.0, e os backups da 2.0 e da versão original continuam abrindo.
 
+## Edição 2.1.1
+
+- Nota de autoria no rodapé de todas as telas: "Desenvolvido por Rodrigo Niskier | contato: niskier.rodrigo@gmail.com". Ela não sai em impressões, nas atas em Word nem nas planilhas, que são documentos da igreja.
+
 ## Erros graves corrigidos
 
 1. **Ata alterada por engano.** Quem abria uma atividade para editar e ia para o Livro de atas sem salvar continuava "editando" o mesmo número. Ao salvar, os dados da atividade entravam na ata daquele número. O erro já existia na versão original.

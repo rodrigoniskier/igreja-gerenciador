@@ -108,6 +108,6 @@ export default function App(){
       <Route path="/configuracoes" element={<SettingsPage currentConfigs={configs} onUpdate={loadConfigs}/>}/>
       <Route path="/backup" element={<BackupPage profile={profile} onRestore={loadConfigs}/>}/>
       <Route path="*" element={<Navigate to="/" replace/>}/>
-    </Routes></PageBoundary></div><footer>Gestão Igreja · versão portátil 2.1 · Desenvolvido por Rodrigo Niskier Ferreira Barbosa<br/><span>Dados mantidos neste navegador. Faça backup antes de trocar de computador.</span></footer></main>
+    </Routes></PageBoundary></div><footer>Gestão Igreja · versão portátil 2.1<br/><span>Dados mantidos neste navegador. Faça backup antes de trocar de computador.</span></footer></main>
   </div></Router>;
 }

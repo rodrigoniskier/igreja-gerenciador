@@ -408,3 +408,12 @@ button{transition:filter .12s ease}
 .check-card input{width:18px;height:18px;flex:none;margin:0}
 .header-action{display:flex;flex-direction:column;align-items:flex-start;gap:12px;margin-bottom:12px}
 @media print{.paged-more,.notice,.backup-reminder{display:none!important}}
+
+/* Nota de autoria: faixa própria no fim da página, sem cobrir nada. Cores fixas para ler bem com qualquer paleta. */
+body{min-height:100vh;display:flex;flex-direction:column}
+#root{flex:1 0 auto;min-width:0;display:flex;flex-direction:column}
+#root>.app-layout,#root>.login-shell,#root>.setup-screen{flex:1 0 auto;min-height:0;min-width:0}
+.credit{flex:none;position:relative;z-index:11;margin:0;padding:8px 15px;border-top:1px solid #dce4ea;background:#fff;color:#334b58;font-size:.78rem;line-height:19px;text-align:center;overflow-wrap:anywhere}
+/* O menu lateral para antes da faixa; a sombra só continua a cor do menu até ela. */
+@media(min-width:901px){.app-layout:not(.layout-top) .sidebar{height:calc(100vh - 36px);box-shadow:0 36px 0 var(--nav-bg)}}
+@media print{body,#root{display:block;min-height:0}}
